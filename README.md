@@ -10,6 +10,12 @@
 - Maheen Fatima
 - Umair Akram
 
+**GitHub usernames:**
+
+- [@ameenadurrani-hash](https://github.com/ameenadurrani-hash)
+- [@maheen909](https://github.com/maheen909)
+- [@umairakram313](https://github.com/umairakram313)
+
 ---
 
 ## 💡 Our Idea
