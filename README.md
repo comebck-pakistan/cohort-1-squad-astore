@@ -20,33 +20,27 @@
 
 ## 💡 Our Idea
 
-Our squad is building from **one** of the ten ideas in the
-[Cohort 1 Product Challenge](https://github.com/Comebck-Pakistan/cohort-1-product-challenge). The
-idea is a starting line, not a spec — our job is to **narrow it** to one specific user,
-one painful problem, and one small thing we can ship in 8 weeks.
+Our squad picked **[Idea 2 — The Urdu-First Study Coach](https://github.com/Comebck-Pakistan/cohort-1-product-challenge#idea-2--the-urdu-first-study-coach)** from the [Cohort 1 Product Challenge](https://github.com/Comebck-Pakistan/cohort-1-product-challenge). Below are our ideation-stage validation answers, reproduced exactly as we submitted them.
 
-**Pick one of the ten ideas, then delete the rest of this list:**
+### One specific user
 
-1. The Small-Business Brain (WhatsApp-first)
-2. The Urdu-First Study Coach
-3. The Shoebox-to-Books Bookkeeper
-4. The Freelancer's Co-Pilot
-5. The Always-On Front Desk (Voice/WhatsApp Agent)
-6. The Farmer's Advisor in Your Pocket
-7. The SME Paperwork Generator
-8. The Social-Commerce Support Agent
-9. The Fair First-Round Recruiter
-10. The Public-Services Navigator
+A MDCAT student who cannot afford a tutor or the access at all times
 
-### 📌 Our pick
+### The painful problem
 
-> _Fill this in as a squad._
+These students need help in solving MCQs, making study schedules, getting topic notes etc.
 
-- **Idea we picked:** _#__ — ____________________________________________
-- **One specific user:** _______________________________________________
-- **The painful problem:** _____________________________________________
-- **Our 8-week wedge (the one small thing we'll ship):** _______________
-- **The one number that proves people want it:** _______________________
+### Our 8-week wedge
+
+an Urdu AI tutor which interacts with the student and helps him/her in studies
+
+### The one number that proves people want it
+
+atleast 5-10 students regularly using this tool for MDCAT prep
+
+### Why we picked this idea
+
+an AI tutor has a large and accessible audience. also, if this tool happens to be useful, it will be used frequently, not once or twice
 
 ---
 
