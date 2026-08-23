@@ -4,7 +4,7 @@ import unittest
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 
@@ -23,6 +23,7 @@ from app.services.ai_service import (
     AI_TIMEOUT_SECONDS,
     DEFAULT_MODEL,
     DEFAULT_FALLBACK_MODEL,
+    DEFAULT_OPENAI_FALLBACK_MODEL,
     GenerationResult,
     MAX_OUTPUT_TOKENS,
     ProviderFailure,
@@ -31,6 +32,8 @@ from app.services.ai_service import (
     _call_with_limited_retry,
     _generate_complete_answer,
     _generate_with_fallback,
+    _generate_openai_once,
+    _generate_with_provider_fallback,
     _generation_config_for_model,
     _provider_error_category,
     _result_from_response,
@@ -405,6 +408,126 @@ class AIPhaseOneTests(unittest.TestCase):
                             "key", DEFAULT_MODEL, "gemini-3.6-flash", "ctx", "msg"
                         )
                 self.assertEqual(generate.call_count, 1)
+
+    def test_gemini_success_never_calls_openai(self):
+        with (
+            patch(
+                "app.services.ai_service._generate_with_fallback",
+                return_value="Gemini answer",
+            ),
+            patch("app.services.ai_service._generate_openai_once") as openai_generate,
+        ):
+            answer = _generate_with_provider_fallback(
+                "gemini-key",
+                DEFAULT_MODEL,
+                DEFAULT_FALLBACK_MODEL,
+                "openai-key",
+                DEFAULT_OPENAI_FALLBACK_MODEL,
+                "student context",
+                "English question",
+            )
+        self.assertEqual(answer, "Gemini answer")
+        openai_generate.assert_not_called()
+
+    def test_eligible_gemini_failures_use_openai_once(self):
+        for category in ("rate_limit", "transient_provider", "transient_network"):
+            with self.subTest(category=category):
+                with (
+                    patch(
+                        "app.services.ai_service._generate_with_fallback",
+                        side_effect=ProviderFailure(category, "GeminiError"),
+                    ),
+                    patch(
+                        "app.services.ai_service._generate_openai_once",
+                        return_value="OpenAI answer",
+                    ) as openai_generate,
+                ):
+                    answer = _generate_with_provider_fallback(
+                        "gemini-key",
+                        DEFAULT_MODEL,
+                        DEFAULT_FALLBACK_MODEL,
+                        "openai-key",
+                        DEFAULT_OPENAI_FALLBACK_MODEL,
+                        "student context",
+                        "English question",
+                    )
+                self.assertEqual(answer, "OpenAI answer")
+                openai_generate.assert_called_once_with(
+                    "openai-key",
+                    DEFAULT_OPENAI_FALLBACK_MODEL,
+                    "student context",
+                    "English question",
+                )
+
+    def test_invalid_gemini_request_does_not_fall_through_to_openai(self):
+        with (
+            patch(
+                "app.services.ai_service._generate_with_fallback",
+                side_effect=ProviderFailure("invalid_request_configuration", "ClientError"),
+            ),
+            patch("app.services.ai_service._generate_openai_once") as openai_generate,
+        ):
+            with self.assertRaises(ProviderFailure):
+                _generate_with_provider_fallback(
+                    "gemini-key",
+                    DEFAULT_MODEL,
+                    DEFAULT_FALLBACK_MODEL,
+                    "openai-key",
+                    DEFAULT_OPENAI_FALLBACK_MODEL,
+                    "student context",
+                    "English question",
+                )
+        openai_generate.assert_not_called()
+
+    def test_openai_uses_same_system_context_and_bounded_text_only_request(self):
+        response = MagicMock(output_text="Answer [Source 1]", status="completed")
+        client = MagicMock()
+        client.responses.create.return_value = response
+        with patch("openai.OpenAI", return_value=client) as openai_client:
+            answer = _generate_openai_once(
+                "openai-key",
+                DEFAULT_OPENAI_FALLBACK_MODEL,
+                "student and RAG context",
+                "Roman Urdu question",
+            )
+
+        self.assertEqual(answer, "Answer [Source 1]")
+        openai_client.assert_called_once_with(
+            api_key="openai-key",
+            timeout=AI_TIMEOUT_SECONDS,
+            max_retries=0,
+        )
+        request = client.responses.create.call_args.kwargs
+        self.assertEqual(request["model"], "gpt-5-mini")
+        self.assertEqual(request["instructions"], SYSTEM_PROMPT)
+        self.assertIn("student and RAG context", request["input"])
+        self.assertIn("Roman Urdu question", request["input"])
+        self.assertEqual(request["max_output_tokens"], MAX_OUTPUT_TOKENS)
+        self.assertFalse(request["store"])
+        self.assertNotIn("tools", request)
+
+    def test_gemini_and_openai_unavailable_maps_to_stable_failure(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "GEMINI_API_KEY": "gemini-key",
+                    "OPENAI_API_KEY": "openai-key",
+                },
+                clear=True,
+            ),
+            patch(
+                "app.services.ai_service._generate_with_fallback",
+                side_effect=ProviderFailure("rate_limit", "GeminiError"),
+            ),
+            patch(
+                "app.services.ai_service._generate_openai_once",
+                side_effect=ProviderFailure("rate_limit", "OpenAIError", 429),
+            ),
+        ):
+            with self.assertRaises(AIUnavailableError) as error:
+                generate_with_context("student context", "question")
+        self.assertEqual(str(error.exception), "provider_error")
 
     def test_both_models_rate_limited_fails_after_one_fallback(self):
         with patch(

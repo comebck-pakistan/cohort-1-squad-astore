@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gemini-3.5-flash"
 DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash"
+DEFAULT_OPENAI_FALLBACK_MODEL = "gpt-5-mini"
 AI_TIMEOUT_SECONDS = 60
 MAX_OUTPUT_TOKENS = 2800
 TRANSIENT_RETRY_DELAY_SECONDS = 0.25
@@ -392,6 +393,123 @@ def _generate_with_fallback(
         return answer
 
 
+def _openai_error_category(exc: Exception) -> str:
+    try:
+        from openai import (
+            APIConnectionError,
+            APITimeoutError,
+            AuthenticationError,
+            BadRequestError,
+            InternalServerError,
+            PermissionDeniedError,
+            RateLimitError,
+        )
+
+        if isinstance(exc, RateLimitError):
+            return "rate_limit"
+        if isinstance(exc, (APITimeoutError, APIConnectionError)):
+            return "transient_network"
+        if isinstance(exc, InternalServerError):
+            return "transient_provider"
+        if isinstance(exc, (AuthenticationError, PermissionDeniedError)):
+            return "authentication"
+        if isinstance(exc, BadRequestError):
+            return "invalid_request_configuration"
+    except ImportError:
+        pass
+    return "provider_error"
+
+
+def _request_openai_once(
+    api_key: str,
+    model: str,
+    instructions: str | None,
+    input_text: str,
+) -> str:
+    from openai import OpenAI
+
+    client = OpenAI(api_key=api_key, timeout=AI_TIMEOUT_SECONDS, max_retries=0)
+    started = time.monotonic()
+    try:
+        response = client.responses.create(
+            model=model,
+            instructions=instructions,
+            input=input_text,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+            store=False,
+        )
+    except Exception as exc:
+        category = _openai_error_category(exc)
+        status_code = getattr(exc, "status_code", None)
+        logger.warning(
+            "AI fallback failed: provider=openai model=%s category=%s status_code=%s",
+            model,
+            category,
+            status_code if isinstance(status_code, int) else None,
+        )
+        raise ProviderFailure(
+            category,
+            type(exc).__name__,
+            status_code if isinstance(status_code, int) else None,
+        ) from exc
+
+    answer = getattr(response, "output_text", None)
+    if not isinstance(answer, str) or not answer.strip():
+        raise ProviderFailure("empty_response", type(response).__name__)
+    logger.info(
+        "AI generation completed: provider=openai model=%s status=%s latency_ms=%s",
+        model,
+        getattr(response, "status", None),
+        round((time.monotonic() - started) * 1000),
+    )
+    return answer.strip()
+
+
+def _generate_openai_once(
+    api_key: str,
+    model: str,
+    student_context: str,
+    message: str,
+) -> str:
+    prompt = f"STUDENT CONTEXT (trusted application data):\n{student_context}\n\nUSER MESSAGE:\n{message}"
+    return _request_openai_once(api_key, model, SYSTEM_PROMPT, prompt)
+
+
+def _generate_with_provider_fallback(
+    gemini_api_key: str,
+    primary_model: str,
+    gemini_fallback_model: str | None,
+    openai_api_key: str | None,
+    openai_fallback_model: str,
+    student_context: str,
+    message: str,
+) -> str:
+    try:
+        return _generate_with_fallback(
+            gemini_api_key,
+            primary_model,
+            gemini_fallback_model,
+            student_context,
+            message,
+        )
+    except ProviderFailure as gemini_failure:
+        if gemini_failure.category not in FALLBACK_CATEGORIES or not openai_api_key:
+            raise
+        logger.warning(
+            "AI cross-provider fallback: provider=gemini model=%s category=%s "
+            "fallback_provider=openai fallback_model=%s fallback_used=true",
+            primary_model,
+            gemini_failure.category,
+            openai_fallback_model,
+        )
+        return _generate_openai_once(
+            openai_api_key,
+            openai_fallback_model,
+            student_context,
+            message,
+        )
+
+
 def generate_with_context(
     student_context: str,
     message: str,
@@ -406,12 +524,19 @@ def generate_with_context(
         os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
         or DEFAULT_FALLBACK_MODEL
     )
+    openai_api_key = os.getenv("OPENAI_API_KEY", "").strip() or None
+    openai_fallback_model = (
+        os.getenv("OPENAI_FALLBACK_MODEL", DEFAULT_OPENAI_FALLBACK_MODEL).strip()
+        or DEFAULT_OPENAI_FALLBACK_MODEL
+    )
     executor = ThreadPoolExecutor(max_workers=1)
     future = executor.submit(
-        _generate_with_fallback,
+        _generate_with_provider_fallback,
         api_key,
         model,
         fallback_model,
+        openai_api_key,
+        openai_fallback_model,
         student_context,
         message,
     )
@@ -420,9 +545,11 @@ def generate_with_context(
     except FutureTimeoutError as exc:
         future.cancel()
         logger.warning(
-            "AI request failed: timeout primary_model=%s fallback_model=%s",
+            "AI request failed: timeout primary_model=%s fallback_model=%s "
+            "openai_fallback_configured=%s",
             model,
             fallback_model,
+            bool(openai_api_key),
         )
         raise AIUnavailableError("timeout") from exc
     except AIUnavailableError:

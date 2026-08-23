@@ -16,7 +16,7 @@ from app.database import Base
 from app.main import app
 from app.models import Chat, ChatMessage, Question, TestAnswer, TestAttempt
 from app.routes import get_db
-from app.services.ai_service import AIUnavailableError, SYSTEM_PROMPT
+from app.services.ai_service import AIUnavailableError, ProviderFailure, SYSTEM_PROMPT
 from app.services.rag_context import (
     MAX_RAG_CONTEXT_CHARACTERS,
     resolve_answer_citations,
@@ -204,6 +204,48 @@ class ChatRagTests(unittest.TestCase):
         self.assertEqual(
             reloaded[-1]["metadata"]["citations"],
             assistant["metadata"]["citations"],
+        )
+
+    def test_openai_fallback_answer_uses_existing_authoritative_citation_pipeline(self):
+        source = knowledge_result(
+            subject="Biology",
+            document_title="MDCAT Biology Question Bank",
+            source_type="reference",
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "GEMINI_API_KEY": "gemini-key",
+                    "OPENAI_API_KEY": "openai-key",
+                },
+                clear=True,
+            ),
+            patch("app.routes.retrieve_knowledge", return_value=[source]),
+            patch(
+                "app.services.ai_service._generate_with_fallback",
+                side_effect=ProviderFailure("rate_limit", "GeminiError"),
+            ),
+            patch(
+                "app.services.ai_service._generate_openai_once",
+                return_value="Mitochondria make ATP. [Source 1]",
+            ),
+        ):
+            response = self.client.post(
+                "/chats",
+                json={
+                    "client_message_id": str(uuid4()),
+                    "content": "What do mitochondria do?",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        assistant = response.json()["assistant_message"]
+        self.assertEqual(assistant["content"], "Mitochondria make ATP. [Source 1]")
+        self.assertEqual(len(assistant["metadata"]["citations"]), 1)
+        self.assertEqual(
+            assistant["metadata"]["citations"][0]["title"],
+            "MDCAT Biology Question Bank",
         )
 
     def test_no_result_and_retrieval_failure_both_generate_without_citations(self):

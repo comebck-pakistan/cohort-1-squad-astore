@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ustad AI">
+  <defs>
+    <linearGradient id="ustad-blue" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2563eb" />
+      <stop offset="1" stop-color="#1d4ed8" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#ustad-blue)" />
+  <text
+    x="32"
+    y="43"
+    fill="white"
+    font-family="Inter, Arial, sans-serif"
+    font-size="34"
+    font-weight="800"
+    text-anchor="middle"
+  >
+    U
+  </text>
+</svg>
