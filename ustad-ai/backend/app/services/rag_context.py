@@ -9,7 +9,10 @@ from .retrieval_service import KnowledgeRetrievalResult
 
 MAX_RAG_CONTEXT_CHARACTERS = 12_000
 MAX_RAG_CHUNK_CHARACTERS = 3_200
-_SOURCE_MARKER = re.compile(r"\[\s*source\s+(\d+)\s*\]", re.IGNORECASE)
+_SOURCE_MARKER = re.compile(
+    r"\[\s*source\s+\d+(?:\s*,\s*(?:source\s+)?\d+)*\s*\]",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -123,17 +126,24 @@ def resolve_answer_citations(
         )
 
     def normalize(match: re.Match[str]) -> str:
-        number = int(match.group(1))
-        source = by_number.get(number)
-        if source is None:
+        marker_sources: list[SuppliedKnowledgeSource] = []
+        marker_references: set[tuple[object, ...]] = set()
+        for raw_number in re.findall(r"\d+", match.group(0)):
+            source = by_number.get(int(raw_number))
+            if source is None:
+                continue
+            reference = logical_reference(source)
+            canonical = selected_references.get(reference)
+            if canonical is None:
+                selected_references[reference] = source
+                selected.append(source)
+                canonical = source
+            if reference not in marker_references:
+                marker_sources.append(canonical)
+                marker_references.add(reference)
+        if not marker_sources:
             return ""
-        reference = logical_reference(source)
-        canonical = selected_references.get(reference)
-        if canonical is None:
-            selected_references[reference] = source
-            selected.append(source)
-            canonical = source
-        return f"[Source {canonical.number}]"
+        return "[" + ", ".join(f"Source {source.number}" for source in marker_sources) + "]"
 
     cleaned = _SOURCE_MARKER.sub(normalize, answer)
     return cleaned, [_citation(source) for source in selected]

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gemini-3.5-flash"
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash"
 AI_TIMEOUT_SECONDS = 60
 MAX_OUTPUT_TOKENS = 2800
 TRANSIENT_RETRY_DELAY_SECONDS = 0.25
@@ -20,6 +21,17 @@ FALLBACK_CATEGORIES = frozenset({"rate_limit", "transient_provider", "transient_
 
 SYSTEM_PROMPT = """You are Ustad, a concise and supportive MDCAT study assistant.
 Help students understand MDCAT concepts and make practical revision decisions.
+
+Match the language and general writing style of the student's CURRENT USER MESSAGE:
+- English: answer in English.
+- Urdu script: answer naturally in Urdu script.
+- Roman Urdu: answer naturally in Roman Urdu.
+- Mixed Urdu and English: use a natural similar mix where appropriate.
+Infer this from the current message rather than from retrieved sources or earlier messages. Keep
+technical MDCAT terms in English when that is clearer or conventional. Retrieved educational
+material may be in English; explain it in the student's language without changing its meaning or
+grounding. Keep every citation marker exactly in the form [Source N], and never translate or alter
+source titles or citation metadata. Do not imply that the source corpus itself is in Urdu.
 
 The STUDENT CONTEXT below contains deterministic facts calculated by the application.
 Never invent scores, attempts, strengths, weaknesses, or trends. For performance questions,
@@ -390,7 +402,10 @@ def generate_with_context(
         raise AIUnavailableError("missing_configuration")
 
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    fallback_model = os.getenv("GEMINI_FALLBACK_MODEL", "").strip() or None
+    fallback_model = (
+        os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
+        or DEFAULT_FALLBACK_MODEL
+    )
     executor = ThreadPoolExecutor(max_workers=1)
     future = executor.submit(
         _generate_with_fallback,

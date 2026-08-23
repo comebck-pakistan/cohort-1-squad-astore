@@ -19,8 +19,18 @@ function Invoke-Git {
         [Parameter(Mandatory = $true)][string[]]$Arguments
     )
 
-    $output = & git -C $Repository @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        # Windows PowerShell can promote harmless native stderr warnings (for
+        # example Git's CRLF notice) when the script otherwise uses Stop.
+        $ErrorActionPreference = "Continue"
+        $output = & git -C $Repository @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
+    if ($exitCode -ne 0) {
         throw "Git command failed in '$Repository': git $($Arguments -join ' ')`n$($output -join "`n")"
     }
     return @($output)

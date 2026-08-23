@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-import { normalizeMathMarkdown } from "./simple-markdown.ts";
+import { normalizeMathMarkdown, normalizeTextEntities } from "./simple-markdown.ts";
+
+assert.equal(normalizeTextEntities("Urdu&#x20;answer"), "Urdu answer");
+assert.equal(
+  normalizeTextEntities("A &amp; B &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &#39;ok&#39;"),
+  String.raw`A & B \<script\>alert("x")\</script\> 'ok'`,
+);
+const markdownRenderer = readFileSync(
+  new URL("../components/ai/MarkdownContent.tsx", import.meta.url),
+  "utf8",
+);
+assert.doesNotMatch(markdownRenderer, /dangerouslySetInnerHTML|rehypeRaw/);
 
 assert.equal(normalizeMathMarkdown(String.raw`Force is \( F = ma \).`), "Force is $F = ma$.");
 assert.equal(normalizeMathMarkdown("Force is ( F = ma )."), "Force is $F = ma$.");

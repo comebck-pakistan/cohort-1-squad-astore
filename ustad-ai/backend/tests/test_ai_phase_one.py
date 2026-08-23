@@ -22,6 +22,7 @@ from app.services.ai_service import (
     AIUnavailableError,
     AI_TIMEOUT_SECONDS,
     DEFAULT_MODEL,
+    DEFAULT_FALLBACK_MODEL,
     GenerationResult,
     MAX_OUTPUT_TOKENS,
     ProviderFailure,
@@ -433,7 +434,7 @@ class AIPhaseOneTests(unittest.TestCase):
                         )
                 self.assertEqual(generate.call_count, 1)
 
-    def test_generate_with_context_does_not_invent_a_fallback_model(self):
+    def test_generate_with_context_uses_reliable_default_fallback_policy(self):
         with (
             patch.dict(
                 os.environ,
@@ -446,7 +447,29 @@ class AIPhaseOneTests(unittest.TestCase):
             ) as generate,
         ):
             self.assertEqual(generate_with_context("context", "message"), "Answer")
-        self.assertIsNone(generate.call_args.args[2])
+        self.assertEqual(DEFAULT_FALLBACK_MODEL, "gemini-3.5-flash")
+        self.assertEqual(generate.call_args.args[2], DEFAULT_FALLBACK_MODEL)
+
+    def test_english_request_survives_primary_quota_failure_via_default_fallback(self):
+        with (
+            patch.dict(
+                os.environ,
+                {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "gemini-3.6-flash"},
+                clear=True,
+            ),
+            patch(
+                "app.services.ai_service._generate_complete_answer",
+                side_effect=[ProviderFailure("rate_limit", "ClientError"), "English answer"],
+            ) as generate,
+        ):
+            self.assertEqual(
+                generate_with_context("Student has no test history.", "Explain velocity."),
+                "English answer",
+            )
+        self.assertEqual(
+            [call.args[1] for call in generate.call_args_list],
+            ["gemini-3.6-flash", "gemini-3.5-flash"],
+        )
 
     def test_provider_400_diagnostics_are_safe_and_specific(self):
         from google.genai import errors
@@ -496,6 +519,23 @@ class AIPhaseOneTests(unittest.TestCase):
         self.assertEqual(AI_TIMEOUT_SECONDS, 60)
         self.assertIn("2-4 most important supporting facts", SYSTEM_PROMPT)
         self.assertIn("explicitly requests a detailed", SYSTEM_PROMPT)
+
+    def test_prompt_preserves_english_for_english_current_message(self):
+        self.assertIn("English: answer in English.", SYSTEM_PROMPT)
+        self.assertIn("CURRENT USER MESSAGE", SYSTEM_PROMPT)
+
+    def test_prompt_matches_urdu_script(self):
+        self.assertIn("Urdu script: answer naturally in Urdu script.", SYSTEM_PROMPT)
+
+    def test_prompt_matches_roman_urdu(self):
+        self.assertIn("Roman Urdu: answer naturally in Roman Urdu.", SYSTEM_PROMPT)
+
+    def test_prompt_matches_mixed_urdu_and_english(self):
+        self.assertIn(
+            "Mixed Urdu and English: use a natural similar mix where appropriate.",
+            SYSTEM_PROMPT,
+        )
+        self.assertIn("technical MDCAT terms in English", SYSTEM_PROMPT)
 
     def test_chat_message_length_is_bounded(self):
         response = self._client().post("/chat", json={"message": "x" * 4001})

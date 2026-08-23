@@ -158,6 +158,54 @@ class ChatRagTests(unittest.TestCase):
         ).json()["items"]
         self.assertEqual(reloaded[-1]["metadata"]["citations"], [citation])
 
+    def test_urdu_multi_source_markers_persist_and_reload_authoritative_citations(self):
+        sources = [
+            knowledge_result(1, page_start=4, page_end=4),
+            knowledge_result(2, content="Related but unused material.", page_start=5, page_end=5),
+            knowledge_result(
+                3,
+                content="ATP production occurs in mitochondria.",
+                page_start=6,
+                page_end=6,
+            ),
+        ]
+        with (
+            patch("app.routes.retrieve_knowledge", return_value=sources),
+            patch(
+                "app.routes.generate_with_context",
+                return_value="مائٹوکانڈریا ATP بناتے ہیں۔ [Source 1, Source 3]",
+            ),
+        ):
+            response = self.client.post(
+                "/chats",
+                json={
+                    "client_message_id": str(uuid4()),
+                    "content": "مائٹوکانڈریا کیا کرتا ہے؟",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        assistant = response.json()["assistant_message"]
+        self.assertEqual(
+            assistant["content"],
+            "مائٹوکانڈریا ATP بناتے ہیں۔ [Source 1, Source 3]",
+        )
+        self.assertEqual(
+            [citation["source_number"] for citation in assistant["metadata"]["citations"]],
+            [1, 3],
+        )
+        self.assertEqual(
+            [citation["chunk_id"] for citation in assistant["metadata"]["citations"]],
+            ["chunk-1", "chunk-3"],
+        )
+        reloaded = self.client.get(
+            f"/chats/{response.json()['chat']['id']}/messages"
+        ).json()["items"]
+        self.assertEqual(
+            reloaded[-1]["metadata"]["citations"],
+            assistant["metadata"]["citations"],
+        )
+
     def test_no_result_and_retrieval_failure_both_generate_without_citations(self):
         for retrieval in ([], RuntimeError("database unavailable")):
             with self.subTest(retrieval=retrieval):
@@ -295,6 +343,40 @@ class ChatRagTests(unittest.TestCase):
         )
         self.assertEqual(unmarked_answer, "A general-knowledge answer without source attribution.")
         self.assertEqual(unmarked_citations, [])
+
+    def test_non_english_answer_keeps_authoritative_rag_citation_contract(self):
+        context, supplied = serialize_retrieved_knowledge(
+            [
+                knowledge_result(
+                    1,
+                    content="Mitochondria generate ATP through aerobic respiration.",
+                ),
+                knowledge_result(2, content="An unused related fact."),
+                knowledge_result(
+                    3,
+                    content="The inner membrane supports ATP production.",
+                    page_start=7,
+                    page_end=8,
+                ),
+            ]
+        )
+        self.assertTrue(context)
+
+        answer, citations = resolve_answer_citations(
+            "مائٹوکانڈریا ATP بناتے ہیں۔ [Source 1, Source 3] "
+            "یہی بات دوبارہ بھی متعلق ہے۔ [Source 3]",
+            supplied,
+        )
+
+        self.assertEqual(
+            answer,
+            "مائٹوکانڈریا ATP بناتے ہیں۔ [Source 1, Source 3] "
+            "یہی بات دوبارہ بھی متعلق ہے۔ [Source 3]",
+        )
+        self.assertEqual(len(citations), 2)
+        self.assertEqual(citations[0]["title"], "PMDC MDCAT Uniform Curriculum 2025")
+        self.assertEqual([citation["source_number"] for citation in citations], [1, 3])
+        self.assertNotIn("content", citations[0])
 
     def test_old_or_malformed_metadata_still_loads(self):
         chat = Chat(id=str(uuid4()), user_id=self.user["id"], title="Old chat")
